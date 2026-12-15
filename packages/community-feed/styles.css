@@ -72,8 +72,9 @@
 .cf-load-more:hover { border-color: var(--cf-ink); }
 .cf-end { margin: 17px 0 28px; color: var(--cf-muted); font-size: 13px; text-align: center; }
 @media (max-width: 480px) {
+  .cf-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; overflow: visible; }
   .cf-list { gap: 13px; }
-  .cf-filter { padding: 10px 13px; font-size: 13px; }
+  .cf-filter { min-width: 0; min-height: 44px; padding: 10px 3px; font-size: 12px; }
   .cf-card-header { padding: 15px 14px 0; gap: 9px; }
   .cf-avatar, .cf-source-mark { width: 36px; height: 36px; flex-basis: 36px; }
   .cf-content { padding: 15px 14px 0; }

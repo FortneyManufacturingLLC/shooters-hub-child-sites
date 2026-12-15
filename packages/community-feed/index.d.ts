@@ -28,15 +28,20 @@ export interface FeedOptions {
   items?: FeedItem[];
   filters?: Array<{ id: FeedFilterId; label: string }>;
   pageSize?: number;
+  order?: 'latest' | 'provided';
+  initialState?: Partial<FeedState>;
+  onStateChange?: (state: FeedState) => void;
   onShare?: (item: NormalizedFeedItem, data: { title: string; url: string }) => void | Promise<void>;
   /** Called before native link navigation. Call event.preventDefault() to own navigation. */
   onOpen?: (item: NormalizedFeedItem, event: MouseEvent) => void;
 }
+export interface FeedState { filter: FeedFilterId; visibleCount: number }
 export function safeFeedUrl(value: unknown): string;
-export function normalizeFeedItems(items?: FeedItem[]): NormalizedFeedItem[];
+export function normalizeFeedItems(items?: FeedItem[], order?: 'latest' | 'provided'): NormalizedFeedItem[];
 export function sortFeedItems<T extends Pick<FeedItem, 'id' | 'publishedAt'>>(items: T[]): T[];
 export function filterFeedItems<T extends NormalizedFeedItem>(items: T[], filter?: FeedFilterId): T[];
 export function createCommunityFeed(host: HTMLElement, options?: FeedOptions): {
+  getState(): FeedState;
   setItems(items: FeedItem[]): void;
   destroy(): void;
 };

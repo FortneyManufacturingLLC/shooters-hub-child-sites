@@ -6,7 +6,7 @@ const item = (id, extra = {}) => ({ id, kind: 'update', source: { name: 'Series 
 
 test('URLs accept local and HTTPS links and reject executable or ambiguous destinations', () => {
   for (const value of ['/community', './photo.jpg', '../matches/a', '#discussion', 'community?view=feed', 'https://example.com/post']) assert.ok(safeFeedUrl(value), value);
-  for (const value of ['javascript:alert(1)', 'data:text/html,evil', 'http://example.com', '//evil.test', '/\\evil.test', 'https://user:pass@example.com', 'https://', 'java\nscript:evil', '/bad path', null]) assert.equal(safeFeedUrl(value), '', String(value));
+  for (const value of ['javascript:alert(1)', 'data:text/html,evil', 'http://example.com', '//evil.test', '/\\evil.test', 'https://user:pass@example.com', 'https://', 'https:///evil.test', 'java\nscript:evil', '/bad path', '\n/safe', '/bad%xy', '/bad%0a', '/bad%5c', '/<unsafe>', 'ftp://example.com', null]) assert.equal(safeFeedUrl(value), '', String(value));
 });
 
 test('normalization deduplicates IDs, preserves text safely and normalizes nested fields', () => {
@@ -104,6 +104,9 @@ test('gallery overlays and source navigation remain accessible, and sharing uses
   assert.equal(find(host, 'cf-gallery-more')[0].textContent, '+3');
   assert.equal(find(host, 'cf-image-link')[4].attributes['aria-label'], 'View all 8 photos');
   assert.equal(find(host, 'cf-source-link')[0].rel, 'noopener noreferrer');
+  assert.equal(find(host, 'cf-source-link')[0].target, '_blank');
+  assert.equal(find(host, 'cf-image-link')[0].target, '_blank');
+  assert.equal(find(host, 'cf-image-link')[0].rel, 'noopener noreferrer');
   assert.equal(find(host, 'cf-discussion-action')[0].href, '/discussion');
   find(host, 'cf-share')[0].dispatch('click');
   await Promise.resolve();
@@ -141,4 +144,44 @@ test('repeated item replacement releases every previous card listener', () => {
   assert.equal(opened, 1);
   assert.equal(find(host, 'cf-card').length, 1);
   feed.destroy();
+});
+
+test('provided order preserves source sequence and latest order preserves source dates', () => {
+  const rows = [item('first', { publishedAt: '2026-01-01' }), item('second', { publishedAt: '2026-12-01' }), item('first')];
+  assert.deepEqual(normalizeFeedItems(rows, 'provided').map(row => row.id), ['first', 'second']);
+  assert.deepEqual(normalizeFeedItems(rows).map(row => row.id), ['second', 'first']);
+  const { host } = fixture(false);
+  const feed = createCommunityFeed(host, { items: rows, order: 'provided' });
+  assert.deepEqual(find(host, 'cf-card').map(card => card.dataset.feedId), ['first', 'second']);
+  feed.setItems([...rows].reverse());
+  assert.deepEqual(find(host, 'cf-card').map(card => card.dataset.feedId), ['first', 'second']);
+  feed.destroy();
+});
+
+test('state restores filter and expanded count, validates input, and emits independent snapshots', () => {
+  const { host } = fixture(false);
+  const rows = Array.from({ length: 8 }, (_, index) => item(String(index), { kind: 'discussion' }));
+  const changes = [];
+  const feed = createCommunityFeed(host, { items: rows, pageSize: 2, initialState: { filter: 'discussions', visibleCount: 5.9 }, onStateChange: state => changes.push(state) });
+  assert.deepEqual(feed.getState(), { filter: 'discussions', visibleCount: 5 });
+  assert.equal(find(host, 'cf-card').length, 5);
+  changes[0].filter = 'bad';
+  assert.equal(feed.getState().filter, 'discussions');
+  find(host, 'cf-load-more')[0].dispatch('click');
+  assert.deepEqual(feed.getState(), { filter: 'discussions', visibleCount: 7 });
+  feed.setItems(rows);
+  assert.equal(find(host, 'cf-card').length, 7);
+  const saved = feed.getState();
+  feed.destroy();
+  const restored = createCommunityFeed(host, { items: rows, pageSize: 2, initialState: saved });
+  assert.equal(find(host, 'cf-card').length, 7);
+  find(host, 'cf-filter').find(button => button.dataset.filter === 'photos').dispatch('click');
+  assert.deepEqual(restored.getState(), { filter: 'photos', visibleCount: 0 });
+  restored.destroy();
+  const invalid = createCommunityFeed(host, { items: rows, pageSize: 2, initialState: { filter: 'invalid', visibleCount: -10 } });
+  assert.deepEqual(invalid.getState(), { filter: 'all', visibleCount: 2 });
+  invalid.destroy();
+  const clamped = createCommunityFeed(host, { items: rows, pageSize: 2, initialState: { visibleCount: 10000 } });
+  assert.equal(clamped.getState().visibleCount, rows.length);
+  clamped.destroy();
 });

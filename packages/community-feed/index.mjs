@@ -3,9 +3,11 @@ const text = value => typeof value === 'string' ? value.trim() : '';
 
 /** Accept HTTPS destinations and local paths, rejecting ambiguous URL forms. */
 export function safeFeedUrl(value) {
+  if (typeof value !== 'string' || /[\u0000-\u0020\u007f\\<>"`{}|^]/u.test(value)) return '';
   const url = text(value);
-  if (!url || /[\u0000-\u0020\u007f\\]/u.test(url) || url.startsWith('//')) return '';
+  if (!url || url.startsWith('//') || /%(?![\da-f]{2})/i.test(url) || /%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)/i.test(url)) return '';
   if (/^https:\/\//i.test(url)) {
+    if (/^https:\/\/\//i.test(url)) return '';
     try {
       const parsed = new URL(url);
       return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : '';
@@ -25,8 +27,8 @@ export function sortFeedItems(items) {
   });
 }
 
-/** Normalize first, keep the first occurrence of an ID, then sort deterministically. */
-export function normalizeFeedItems(items = []) {
+/** Normalize and deduplicate IDs, preserving supplied order when requested. */
+export function normalizeFeedItems(items = [], order = 'latest') {
   const seen = new Set();
   const normalized = [];
   for (const item of Array.isArray(items) ? items : []) {
@@ -60,7 +62,7 @@ export function normalizeFeedItems(items = []) {
       })).filter(change => change.label),
     });
   }
-  return sortFeedItems(normalized);
+  return order === 'provided' ? normalized : sortFeedItems(normalized);
 }
 
 export function filterFeedItems(items, filter = 'all') {
@@ -79,7 +81,8 @@ export function createCommunityFeed(host, options = {}) {
   if (!host?.ownerDocument) throw new TypeError('A feed host element is required');
   const document = host.ownerDocument;
   const window = document.defaultView;
-  let items = normalizeFeedItems(options.items);
+  const order = options.order === 'provided' ? 'provided' : 'latest';
+  let items = normalizeFeedItems(options.items, order);
   let selected = 'all';
   let visibleCount = 0;
   let loading = false;
@@ -101,7 +104,10 @@ export function createCommunityFeed(host, options = {}) {
   function link(label, href, className = '') {
     const node = element('a', className, label);
     node.href = href;
-    if (/^https:\/\//i.test(href)) node.rel = 'noopener noreferrer';
+    if (/^https:\/\//i.test(href)) {
+      node.rel = 'noopener noreferrer';
+      if (new URL(href).origin !== new URL(document.baseURI).origin) node.target = '_blank';
+    }
     return node;
   }
   function picture(src, alt, className) {
@@ -193,6 +199,8 @@ export function createCommunityFeed(host, options = {}) {
       const gallery = element('div', `cf-gallery cf-gallery--${Math.min(item.images.length, 5)}`);
       item.images.slice(0, 5).forEach((image, index) => {
         const tile = link('', index === 4 && item.images.length > 5 ? item.href || image.src : image.src, 'cf-image-link');
+        tile.target = '_blank';
+        tile.rel = 'noopener noreferrer';
         tile.append(picture(image.src, image.alt || `${item.title || 'Community photo'} ${index + 1}`, 'cf-image'));
         if (index === 4 && item.images.length > 5) {
           tile.append(element('span', 'cf-gallery-more', `+${item.images.length - 5}`));
@@ -235,28 +243,34 @@ export function createCommunityFeed(host, options = {}) {
     ending.hidden = !finished;
     ending.textContent = filtered.length ? 'You’re all caught up.' : 'No posts in this view yet.';
   }
-  function appendBatch() {
+  function getState() { return { filter: selected, visibleCount }; }
+  function appendBatch(count = pageSize) {
     if (destroyed || loading) return;
     const filtered = filterFeedItems(items, selected);
     if (visibleCount >= filtered.length) return;
     loading = true;
     list.setAttribute('aria-busy', 'true');
     try {
-      const batch = filtered.slice(visibleCount, visibleCount + pageSize);
+      const batch = filtered.slice(visibleCount, visibleCount + count);
       for (const item of batch) list.append(card(item));
       visibleCount += batch.length;
       updateEnding(filtered);
       announce(`${visibleCount} of ${filtered.length} posts shown.`);
     } finally { loading = false; list.setAttribute('aria-busy', 'false'); }
+    options.onStateChange?.(getState());
   }
-  function reset() {
+  function reset(requestedCount = pageSize) {
     for (const dispose of cardDisposers.splice(0)) dispose();
     list.replaceChildren();
     visibleCount = 0;
     const filtered = filterFeedItems(items, selected);
     updateEnding(filtered);
-    appendBatch();
-    if (!filtered.length) announce('No posts in this view yet.');
+    const count = Number.isFinite(requestedCount) ? Math.max(pageSize, Math.floor(requestedCount)) : pageSize;
+    appendBatch(count);
+    if (!filtered.length) {
+      announce('No posts in this view yet.');
+      options.onStateChange?.(getState());
+    }
   }
   const configured = Array.isArray(options.filters) && options.filters.length ? options.filters : defaultFilters;
   const buttons = [];
@@ -276,15 +290,17 @@ export function createCommunityFeed(host, options = {}) {
     });
   }
   selected = buttons[0]?.dataset.filter || 'all';
+  if (buttons.some(button => button.dataset.filter === options.initialState?.filter)) selected = options.initialState.filter;
   for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.filter === selected));
-  listen(loadMore, 'click', appendBatch);
-  reset();
+  listen(loadMore, 'click', () => appendBatch());
+  reset(options.initialState?.visibleCount);
   const observer = window.IntersectionObserver ? new window.IntersectionObserver(entries => {
     if (entries.some(entry => entry.isIntersecting)) appendBatch();
   }, { rootMargin: '220px' }) : null;
   observer?.observe(sentinel);
   return {
-    setItems(nextItems) { if (!destroyed) { items = normalizeFeedItems(nextItems); reset(); } },
+    getState,
+    setItems(nextItems) { if (!destroyed) { items = normalizeFeedItems(nextItems, order); reset(visibleCount); } },
     destroy() {
       if (destroyed) return;
       destroyed = true;
