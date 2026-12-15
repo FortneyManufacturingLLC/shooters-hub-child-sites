@@ -16,6 +16,7 @@ export interface FeedItem {
   likeLabel?: string;
   /** Shared identity for cards that react to the same canonical conversation or post. */
   reactionKey?: string;
+  facebookComments?: { status: 'available' | 'not-connected' | 'unsupported'; href: string };
   commentHref?: string;
   metrics?: Array<{ label: string; value: string | number }>;
   changes?: Array<{ label: string; before?: string; after?: string }>;
@@ -39,8 +40,17 @@ export interface FeedOptions {
   onShare?: (item: NormalizedFeedItem, data: { title: string; url: string }) => void | Promise<void>;
   /** Performs the host's authorized like operation. Facebook actions use the original post link. */
   onLike?: (item: NormalizedFeedItem) => { liked: boolean; message?: string } | Promise<{ liked: boolean; message?: string }>;
+  onLoadComments?: (item: NormalizedFeedItem) => Promise<{ comments: FacebookComment[]; hasMore?: boolean }>;
   /** Called before native link navigation. Call event.preventDefault() to own navigation. */
   onOpen?: (item: NormalizedFeedItem, event: MouseEvent) => void;
+}
+export interface FacebookComment {
+  id: string;
+  text: string;
+  authorName?: string;
+  publishedAt?: string;
+  href?: string;
+  replies?: FacebookComment[];
 }
 export interface FeedState { filter: FeedFilterId; visibleCount: number }
 export function safeFeedUrl(value: unknown): string;

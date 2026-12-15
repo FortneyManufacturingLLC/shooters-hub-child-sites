@@ -1,5 +1,6 @@
 const kinds = new Set(['gallery', 'update', 'result', 'rules', 'event', 'discussion', 'sponsor']);
 const text = value => typeof value === 'string' ? value.trim() : '';
+let commentRegionSequence = 0;
 
 /** Accept HTTPS destinations and local paths, rejecting ambiguous URL forms. */
 export function safeFeedUrl(value) {
@@ -53,6 +54,10 @@ export function normalizeFeedItems(items = [], order = 'latest') {
       actionLabel: text(item.actionLabel), status: text(item.status), context: text(item.context),
       factNote: text(item.factNote), discussionHref: safeFeedUrl(item.discussionHref),
       likeHref: safeFeedUrl(item.likeHref), commentHref: safeFeedUrl(item.commentHref), likeLabel: text(item.likeLabel), reactionKey: text(item.reactionKey),
+      facebookComments: {
+        status: ['available', 'not-connected', 'unsupported'].includes(item.facebookComments?.status) ? item.facebookComments.status : 'unsupported',
+        href: safeFeedUrl(item.facebookComments?.href),
+      },
       images: (Array.isArray(item.images) ? item.images : []).map(image => ({
         src: safeFeedUrl(image?.src), alt: text(image?.alt),
       })).filter(image => image.src),
@@ -95,6 +100,8 @@ export function createCommunityFeed(host, options = {}) {
   const confirmedReactions = new Map();
   const pendingReactions = new Set();
   const mountedLikes = new Map();
+  const commentCache = new Map();
+  const commentLoads = new Map();
 
   function syncReaction(key) {
     for (const button of mountedLikes.get(key) || []) {
@@ -149,6 +156,154 @@ export function createCommunityFeed(host, options = {}) {
     if (!href) control.type = 'button';
     control.append(vector(path, 'cf-interaction-icon'), element('span', '', label));
     return control;
+  }
+  function normalizeComments(comments, includeReplies = true) {
+    const seen = new Set();
+    const rows = [];
+    for (const comment of Array.isArray(comments) ? comments.slice(0, 10) : []) {
+      const id = text(comment?.id);
+      const body = text(comment?.text);
+      if (!id || !body || seen.has(id)) continue;
+      seen.add(id);
+      const publishedAt = text(comment.publishedAt);
+      rows.push({ id, text: body, authorName: text(comment.authorName), href: safeFeedUrl(comment.href),
+        publishedAt: Number.isFinite(Date.parse(publishedAt)) ? publishedAt : '',
+        replies: includeReplies ? normalizeComments(comment.replies, false) : [],
+      });
+    }
+    return rows;
+  }
+  function fetchComments(item) {
+    if (commentCache.has(item.id)) return Promise.resolve(commentCache.get(item.id));
+    if (commentLoads.has(item.id)) return commentLoads.get(item.id);
+    const pending = Promise.resolve().then(() => options.onLoadComments(item)).then(result => {
+      if (!Array.isArray(result?.comments)) throw new TypeError('Invalid Facebook comments response');
+      const normalized = { comments: normalizeComments(result.comments), hasMore: result.hasMore === true || result.comments.length > 10 };
+      if (!destroyed) commentCache.set(item.id, normalized);
+      return normalized;
+    }).finally(() => commentLoads.delete(item.id));
+    commentLoads.set(item.id, pending);
+    return pending;
+  }
+  function inlineComments(item, toggle) {
+    const region = element('section', 'cf-comments');
+    const regionId = `cf-comments-${++commentRegionSequence}`;
+    region.id = regionId;
+    region.hidden = true;
+    region.setAttribute('aria-label', 'Facebook comments');
+    toggle.setAttribute('aria-controls', regionId);
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-label', 'Show Facebook comments');
+    let active = true;
+    let expanded = false;
+    let generation = 0;
+    const content = element('div', 'cf-comments-content');
+    const feedback = element('p', 'cf-comments-feedback');
+    feedback.setAttribute('role', 'status');
+    feedback.setAttribute('aria-live', 'polite');
+    const originalHref = item.facebookComments.href || item.source.href;
+    region.append(element('h4', 'cf-comments-heading', 'Facebook comments'), feedback, content);
+    if (originalHref) {
+      const original = link('View all on Facebook', originalHref, 'cf-comments-original');
+      original.target = '_blank';
+      original.rel = 'noopener noreferrer';
+      region.append(original);
+    }
+    const localDisposers = [];
+    cardDisposers.push(() => {
+      active = false;
+      generation++;
+      for (const dispose of localDisposers.splice(0)) dispose();
+    });
+    function commentNode(comment, reply = false) {
+      const entry = element('article', reply ? 'cf-comment-entry cf-comment-entry--reply' : 'cf-comment-entry');
+      const meta = element('div', 'cf-comment-meta');
+      if (comment.authorName) meta.append(element('strong', '', comment.authorName));
+      if (comment.publishedAt) {
+        const date = element('time', '', new Intl.DateTimeFormat(document.documentElement.lang || 'en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(comment.publishedAt)));
+        date.dateTime = comment.publishedAt;
+        meta.append(date);
+      }
+      if (meta.childNodes.length) entry.append(meta);
+      entry.append(element('p', 'cf-comment-text', comment.text));
+      if (comment.href) {
+        const permalink = link('View comment', comment.href, 'cf-comment-permalink');
+        permalink.target = '_blank';
+        permalink.rel = 'noopener noreferrer';
+        entry.append(permalink);
+      }
+      if (comment.replies.length) {
+        const replyToggle = element('button', 'cf-replies-toggle', 'Show replies');
+        replyToggle.type = 'button';
+        const replies = element('div', 'cf-comment-replies');
+        replies.id = `cf-comments-${++commentRegionSequence}`;
+        replies.hidden = true;
+        replyToggle.setAttribute('aria-controls', replies.id);
+        replyToggle.setAttribute('aria-expanded', 'false');
+        for (const child of comment.replies.slice(0, 2)) replies.append(commentNode(child, true));
+        if (comment.replies.length > 2) {
+          const moreReplies = element('button', 'cf-replies-more', 'Show more replies');
+          moreReplies.type = 'button';
+          replies.append(moreReplies);
+          listen(moreReplies, 'click', () => {
+            moreReplies.remove();
+            for (const child of comment.replies.slice(2)) replies.append(commentNode(child, true));
+          }, localDisposers);
+        }
+        listen(replyToggle, 'click', () => {
+          replies.hidden = !replies.hidden;
+          replyToggle.setAttribute('aria-expanded', String(!replies.hidden));
+          replyToggle.textContent = replies.hidden ? 'Show replies' : 'Hide replies';
+        }, localDisposers);
+        entry.append(replyToggle, replies);
+      }
+      return entry;
+    }
+    function showComments(result) {
+      content.replaceChildren();
+      feedback.textContent = result.comments.length ? '' : 'No Facebook comments are available to preview.';
+      for (const comment of result.comments.slice(0, 2)) content.append(commentNode(comment));
+      if (result.comments.length > 2) {
+        const more = element('button', 'cf-comments-more', 'Show more comments');
+        more.type = 'button';
+        content.append(more);
+        listen(more, 'click', () => {
+          more.remove();
+          for (const comment of result.comments.slice(2)) content.append(commentNode(comment));
+        }, localDisposers);
+      }
+      if (result.hasMore) feedback.textContent = 'More comments are available on Facebook.';
+    }
+    async function load() {
+      const current = ++generation;
+      for (const dispose of localDisposers.splice(0)) dispose();
+      content.replaceChildren();
+      feedback.textContent = 'Loading Facebook comments…';
+      region.setAttribute('aria-busy', 'true');
+      try {
+        const result = await fetchComments(item);
+        if (active && expanded && current === generation) showComments(result);
+      } catch {
+        if (active && expanded && current === generation) {
+          feedback.textContent = 'Facebook comments could not be loaded. Try again or open the original post.';
+          const retry = element('button', 'cf-comments-retry', 'Try again');
+          retry.type = 'button';
+          content.append(retry);
+          listen(retry, 'click', load, localDisposers);
+        }
+      } finally {
+        if (active && current === generation) region.setAttribute('aria-busy', 'false');
+      }
+    }
+    listen(toggle, 'click', () => {
+      expanded = !expanded;
+      region.hidden = !expanded;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.setAttribute('aria-label', expanded ? 'Hide Facebook comments' : 'Show Facebook comments');
+      if (expanded) load();
+      else { generation++; region.setAttribute('aria-busy', 'false'); }
+    }, cardDisposers);
+    return region;
   }
   const root = element('section', 'cf-feed');
   root.setAttribute('aria-label', 'Community feed');
@@ -305,16 +460,19 @@ export function createCommunityFeed(host, options = {}) {
       like.title = 'Likes are unavailable for this item.';
     }
     if (facebook && likeHref) like.title = 'Like on the original Facebook post';
-    const commentHref = facebook ? item.source.href : item.commentHref || item.discussionHref || item.href;
+    const canLoadComments = facebook && item.facebookComments.status === 'available' && typeof options.onLoadComments === 'function';
+    const commentHref = canLoadComments ? '' : facebook ? item.facebookComments.href || item.source.href : item.commentHref || item.discussionHref || item.href;
     const comment = interaction('Comment', commentHref, 'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z', 'cf-comment');
     if (facebook && commentHref) { comment.target = '_blank'; comment.rel = 'noopener noreferrer'; comment.title = 'Comment on the original Facebook post'; }
-    if (!commentHref) { comment.disabled = true; comment.title = 'Comments are unavailable for this item.'; }
+    const commentsRegion = canLoadComments ? inlineComments(item, comment) : null;
+    if (!commentHref && !canLoadComments) { comment.disabled = true; comment.title = 'Comments are unavailable for this item.'; }
     const shareButton = interaction('Share', '', 'm15 3 7 7-7 7v-4C8 13 4 16 2 21c0-9 4-14 13-14V3Z', 'cf-share');
     shareButton.setAttribute('aria-label', `Share ${item.title || 'post'}`);
     if (item.href || item.source.href) listen(shareButton, 'click', () => share(item), cardDisposers);
     else { shareButton.disabled = true; shareButton.title = 'No share link is available for this item.'; }
     interactions.append(like, comment, shareButton);
     article.append(interactions);
+    if (commentsRegion) article.append(commentsRegion);
     return article;
   }
   function updateEnding(filtered) {
@@ -388,6 +546,8 @@ export function createCommunityFeed(host, options = {}) {
       for (const dispose of [...disposers.splice(0), ...cardDisposers.splice(0)]) dispose();
       confirmedReactions.clear();
       pendingReactions.clear();
+      commentCache.clear();
+      commentLoads.clear();
       root.remove();
     },
   };

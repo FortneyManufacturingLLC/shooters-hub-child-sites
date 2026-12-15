@@ -286,3 +286,130 @@ test('shared reaction keys synchronize pending and confirmed state across cards 
   assert.ok(find(host, 'cf-like').every(button => button.attributes['aria-pressed'] === 'false'));
   shared.destroy();
 });
+
+const facebookItem = extra => item('facebook-comments', {
+  source: { name: 'Facebook', href: 'https://www.facebook.com/posts/123' },
+  facebookComments: { status: 'available', href: 'https://www.facebook.com/posts/123' },
+  ...extra,
+});
+const settleComments = () => new Promise(resolve => setImmediate(resolve));
+
+test('Facebook comments load lazily once, dedupe pending toggles and cache results', async () => {
+  const { host } = fixture(false);
+  let requests = 0;
+  let complete;
+  const feed = createCommunityFeed(host, { items: [facebookItem()], onLoadComments: () => { requests++; return new Promise(resolve => { complete = resolve; }); } });
+  assert.equal(requests, 0);
+  const toggle = find(host, 'cf-comment')[0];
+  const region = find(host, 'cf-comments')[0];
+  assert.equal(toggle.tagName, 'button');
+  assert.equal(toggle.attributes['aria-controls'], region.id);
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  toggle.dispatch('click');
+  assert.equal(region.hidden, false);
+  assert.equal(region.attributes['aria-busy'], 'true');
+  toggle.dispatch('click');
+  toggle.dispatch('click');
+  await settleComments();
+  assert.equal(requests, 1);
+  complete({ comments: [{ id: 'one', text: 'A real source comment.' }] });
+  await settleComments();
+  assert.equal(find(host, 'cf-comment-text')[0].textContent, 'A real source comment.');
+  assert.equal(region.attributes['aria-busy'], 'false');
+  assert.equal(find(host, 'cf-comments-original')[0].href, 'https://www.facebook.com/posts/123');
+  assert.equal(find(host, 'cf-comments-original')[0].target, '_blank');
+  toggle.dispatch('click');
+  toggle.dispatch('click');
+  await settleComments();
+  assert.equal(requests, 1);
+  feed.destroy();
+});
+
+test('Facebook comments render safe text, two initial roots, capped one-level replies and source links', async () => {
+  const { host } = fixture(false);
+  const comments = Array.from({ length: 12 }, (_, index) => ({ id: String(index), text: index === 0 ? '<img src=x onerror=evil>' : `Comment ${index}`, authorName: index === 0 ? '<script>author</script>' : undefined, publishedAt: index === 0 ? '2026-12-01' : 'invalid', href: index === 0 ? 'javascript:evil' : undefined, replies: index === 0 ? Array.from({ length: 3 }, (_, reply) => ({ id: `reply-${reply}`, text: `Reply ${reply}`, replies: [{ id: 'nested', text: 'Hidden deeper content' }] })) : [] }));
+  createCommunityFeed(host, { items: [facebookItem()], onLoadComments: async () => ({ comments }) });
+  find(host, 'cf-comment')[0].dispatch('click');
+  await settleComments();
+  const content = find(host, 'cf-comments-content')[0];
+  assert.equal(content.childNodes.filter(node => node.className === 'cf-comment-entry').length, 2);
+  assert.equal(find(host, 'cf-comment-text')[0].textContent, '<img src=x onerror=evil>');
+  assert.equal(find(host, 'cf-comment-meta')[0].childNodes[0].textContent, '<script>author</script>');
+  assert.equal(find(host, 'cf-comment-permalink').length, 0);
+  const repliesToggle = find(host, 'cf-replies-toggle')[0];
+  const replies = find(host, 'cf-comment-replies')[0];
+  assert.equal(replies.hidden, true);
+  assert.equal(repliesToggle.attributes['aria-controls'], replies.id);
+  repliesToggle.dispatch('click');
+  assert.equal(replies.hidden, false);
+  assert.equal(repliesToggle.attributes['aria-expanded'], 'true');
+  assert.equal(find(host, 'cf-comment-entry--reply').length, 2);
+  find(host, 'cf-replies-more')[0].dispatch('click');
+  assert.equal(find(host, 'cf-comment-entry--reply').length, 3);
+  assert.equal(find(host, 'cf-replies-toggle').length, 1);
+  find(host, 'cf-comments-more')[0].dispatch('click');
+  assert.equal(content.childNodes.filter(node => node.className === 'cf-comment-entry').length, 10);
+  assert.equal(find(host, 'cf-comments-more').length, 0);
+  assert.equal(find(host, 'cf-comments-feedback')[0].textContent, 'More comments are available on Facebook.');
+});
+
+test('comment errors expose retry and successful empty state, without automatic retries', async () => {
+  const { host } = fixture(false);
+  let requests = 0;
+  createCommunityFeed(host, { items: [facebookItem()], onLoadComments: async () => { requests++; if (requests === 1) throw new Error('Upstream error'); return { comments: [] }; } });
+  find(host, 'cf-comment')[0].dispatch('click');
+  await settleComments();
+  assert.equal(requests, 1);
+  assert.equal(find(host, 'cf-comments-feedback')[0].attributes.role, 'status');
+  assert.match(find(host, 'cf-comments-feedback')[0].textContent, /could not be loaded/);
+  find(host, 'cf-comments-retry')[0].dispatch('click');
+  await settleComments();
+  assert.equal(requests, 2);
+  assert.equal(find(host, 'cf-comments-retry').length, 0);
+  assert.match(find(host, 'cf-comments-feedback')[0].textContent, /No Facebook comments/);
+});
+
+test('comment responses ignore detached cards and cleanup listeners after rerender and destruction', async () => {
+  const { host } = fixture(false);
+  let complete;
+  let requests = 0;
+  const feed = createCommunityFeed(host, { items: [facebookItem()], onLoadComments: () => { requests++; return new Promise(resolve => { complete = resolve; }); } });
+  const oldToggle = find(host, 'cf-comment')[0];
+  const oldFeedback = find(host, 'cf-comments-feedback')[0];
+  oldToggle.dispatch('click');
+  await settleComments();
+  feed.setItems([facebookItem()]);
+  assert.equal(oldToggle.events.get('click').length, 0);
+  find(host, 'cf-comment')[0].dispatch('click');
+  await settleComments();
+  assert.equal(requests, 1);
+  complete({ comments: [{ id: 'one', text: 'Current card only' }] });
+  await settleComments();
+  assert.match(oldFeedback.textContent, /Loading/);
+  assert.equal(find(host, 'cf-comment-text')[0].textContent, 'Current card only');
+  feed.destroy();
+  assert.equal(host.childNodes.length, 0);
+
+  const late = createCommunityFeed(host, { items: [facebookItem()], onLoadComments: () => new Promise(resolve => { complete = resolve; }) });
+  const lateToggle = find(host, 'cf-comment')[0];
+  lateToggle.dispatch('click');
+  await settleComments();
+  late.destroy();
+  complete({ comments: [{ id: 'late', text: 'Must stay detached' }] });
+  await settleComments();
+  assert.equal(lateToggle.events.get('click').length, 0);
+  assert.equal(host.childNodes.length, 0);
+});
+
+test('unconnected and unsupported Facebook comments remain original links without requesting data', () => {
+  const { host } = fixture(false);
+  let requests = 0;
+  createCommunityFeed(host, { items: ['not-connected', 'unsupported'].map(status => facebookItem({ id: status, facebookComments: { status, href: 'javascript:evil' } })), onLoadComments: async () => { requests++; return { comments: [] }; } });
+  assert.equal(find(host, 'cf-comments').length, 0);
+  for (const comment of find(host, 'cf-comment')) {
+    assert.equal(comment.tagName, 'a');
+    assert.equal(comment.href, 'https://www.facebook.com/posts/123');
+    assert.equal(comment.target, '_blank');
+  }
+  assert.equal(requests, 0);
+});
