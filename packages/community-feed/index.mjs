@@ -174,12 +174,14 @@ export function createCommunityFeed(host, options = {}) {
     return rows;
   }
   function fetchComments(item) {
-    if (commentCache.has(item.id)) return Promise.resolve(commentCache.get(item.id));
+    const cached = commentCache.get(item.id);
+    if (cached && Date.now() - cached.cachedAt < 60000) return Promise.resolve(cached.result);
+    commentCache.delete(item.id);
     if (commentLoads.has(item.id)) return commentLoads.get(item.id);
     const pending = Promise.resolve().then(() => options.onLoadComments(item)).then(result => {
       if (!Array.isArray(result?.comments)) throw new TypeError('Invalid Facebook comments response');
       const normalized = { comments: normalizeComments(result.comments), hasMore: result.hasMore === true || result.comments.length > 10 };
-      if (!destroyed) commentCache.set(item.id, normalized);
+      if (!destroyed) commentCache.set(item.id, { result: normalized, cachedAt: Date.now() });
       return normalized;
     }).finally(() => commentLoads.delete(item.id));
     commentLoads.set(item.id, pending);

@@ -413,3 +413,45 @@ test('unconnected and unsupported Facebook comments remain original links withou
   }
   assert.equal(requests, 0);
 });
+
+test('Facebook comment cache expires after sixty seconds and refresh errors never render stale data', async () => {
+  const originalNow = Date.now;
+  let now = 100000;
+  Date.now = () => now;
+  const { host } = fixture(false);
+  let requests = 0;
+  let feed;
+  try {
+    feed = createCommunityFeed(host, { items: [facebookItem()], onLoadComments: async () => {
+      requests++;
+      if (requests > 1) throw new Error('Refresh unavailable');
+      return { comments: [{ id: 'old', text: 'Previously loaded comment' }] };
+    } });
+    const toggle = find(host, 'cf-comment')[0];
+    toggle.dispatch('click');
+    await settleComments();
+    assert.equal(requests, 1);
+    assert.equal(find(host, 'cf-comment-text')[0].textContent, 'Previously loaded comment');
+    toggle.dispatch('click');
+    now += 59999;
+    toggle.dispatch('click');
+    await settleComments();
+    assert.equal(requests, 1);
+    toggle.dispatch('click');
+    now++;
+    toggle.dispatch('click');
+    assert.equal(find(host, 'cf-comment-text').length, 0);
+    await settleComments();
+    assert.equal(requests, 2);
+    assert.equal(find(host, 'cf-comment-text').length, 0);
+    assert.match(find(host, 'cf-comments-feedback')[0].textContent, /could not be loaded/);
+    toggle.dispatch('click');
+    toggle.dispatch('click');
+    await settleComments();
+    assert.equal(requests, 3);
+    assert.equal(find(host, 'cf-comment-text').length, 0);
+  } finally {
+    Date.now = originalNow;
+    feed?.destroy();
+  }
+});
