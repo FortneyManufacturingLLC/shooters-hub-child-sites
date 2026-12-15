@@ -1,0 +1,42 @@
+export type FeedKind = 'gallery' | 'update' | 'result' | 'rules' | 'event' | 'discussion' | 'sponsor';
+export type FeedFilterId = 'all' | 'photos' | 'discussions' | 'updates';
+export interface FeedItem {
+  id: string;
+  kind: FeedKind;
+  source: { name: string; label?: string; href?: string; icon?: string };
+  author?: { name: string; avatar?: string };
+  publishedAt?: string;
+  title?: string;
+  body?: string;
+  images?: Array<{ src: string; alt: string }>;
+  href?: string;
+  actionLabel?: string;
+  discussionHref?: string;
+  metrics?: Array<{ label: string; value: string | number }>;
+  changes?: Array<{ label: string; before?: string; after?: string }>;
+  status?: string;
+  context?: string;
+  factNote?: string;
+}
+export interface NormalizedFeedItem extends Omit<FeedItem, 'author' | 'images' | 'metrics' | 'changes'> {
+  author: { name: string; avatar: string };
+  images: Array<{ src: string; alt: string }>;
+  metrics: Array<{ label: string; value: string }>;
+  changes: Array<{ label: string; before: string; after: string }>;
+}
+export interface FeedOptions {
+  items?: FeedItem[];
+  filters?: Array<{ id: FeedFilterId; label: string }>;
+  pageSize?: number;
+  onShare?: (item: NormalizedFeedItem, data: { title: string; url: string }) => void | Promise<void>;
+  /** Called before native link navigation. Call event.preventDefault() to own navigation. */
+  onOpen?: (item: NormalizedFeedItem, event: MouseEvent) => void;
+}
+export function safeFeedUrl(value: unknown): string;
+export function normalizeFeedItems(items?: FeedItem[]): NormalizedFeedItem[];
+export function sortFeedItems<T extends Pick<FeedItem, 'id' | 'publishedAt'>>(items: T[]): T[];
+export function filterFeedItems<T extends NormalizedFeedItem>(items: T[], filter?: FeedFilterId): T[];
+export function createCommunityFeed(host: HTMLElement, options?: FeedOptions): {
+  setItems(items: FeedItem[]): void;
+  destroy(): void;
+};

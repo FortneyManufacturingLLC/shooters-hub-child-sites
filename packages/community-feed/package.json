@@ -1,0 +1,12 @@
+{
+  "name": "@fortneymanufacturingllc/community-feed",
+  "version": "0.1.0-demo.1",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": { "types": "./index.d.ts", "import": "./index.mjs" },
+    "./styles.css": "./styles.css"
+  },
+  "files": ["index.mjs", "index.d.ts", "styles.css"],
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

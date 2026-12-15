@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createCommunityFeed, normalizeFeedItems, sortFeedItems, filterFeedItems, safeFeedUrl } from '../index.mjs';
+
+const item = (id, extra = {}) => ({ id, kind: 'update', source: { name: 'Series news' }, ...extra });
+
+test('URLs accept local and HTTPS links and reject executable or ambiguous destinations', () => {
+  for (const value of ['/community', './photo.jpg', '../matches/a', '#discussion', 'community?view=feed', 'https://example.com/post']) assert.ok(safeFeedUrl(value), value);
+  for (const value of ['javascript:alert(1)', 'data:text/html,evil', 'http://example.com', '//evil.test', '/\\evil.test', 'https://user:pass@example.com', 'https://', 'java\nscript:evil', '/bad path', null]) assert.equal(safeFeedUrl(value), '', String(value));
+});
+
+test('normalization deduplicates IDs, preserves text safely and normalizes nested fields', () => {
+  const result = normalizeFeedItems([
+    item('a', { title: '<script>alert(1)</script>', images: [{ src: '/photo.jpg', alt: 'Photo' }, { src: 'javascript:evil' }], metrics: [{ label: 'Stages', value: 0 }], changes: [{ label: 'Date', before: 'TBD', after: 'May 1' }] }),
+    item('a', { title: 'Duplicate' }),
+    item(''), null, item('b', { kind: 'unknown', href: 'javascript:evil', author: { name: 'Test', avatar: 'data:evil' }, publishedAt: 'unknown' }),
+  ]);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].title, '<script>alert(1)</script>');
+  assert.deepEqual(result[0].images, [{ src: '/photo.jpg', alt: 'Photo' }]);
+  assert.deepEqual(result[0].metrics, [{ label: 'Stages', value: '0' }]);
+  assert.equal(result[1].kind, 'update');
+  assert.equal(result[1].href, '');
+  assert.equal(result[1].author.avatar, '');
+  assert.equal(result[1].publishedAt, '');
+  assert.deepEqual(normalizeFeedItems(null), []);
+});
+
+test('sorting uses descending date then deterministic ID and leaves input unchanged', () => {
+  const input = [item('z'), item('b', { publishedAt: '2026-12-10' }), item('a', { publishedAt: '2026-12-10' }), item('c', { publishedAt: '2026-12-11' })];
+  assert.deepEqual(sortFeedItems(input).map(row => row.id), ['c', 'a', 'b', 'z']);
+  assert.equal(input[0].id, 'z');
+  assert.deepEqual(sortFeedItems([item('unknown'), item('historical', { publishedAt: '1960-01-01' })]).map(row => row.id), ['historical', 'unknown']);
+});
+
+test('filters use normalized photos, discussions and update families', () => {
+  const rows = normalizeFeedItems([item('a', { kind: 'gallery', images: [{ src: '/a.jpg' }] }), item('b', { kind: 'discussion' }), item('c', { kind: 'result' }), item('d', { kind: 'rules' }), item('e', { kind: 'sponsor' })]);
+  assert.deepEqual(filterFeedItems(rows, 'photos').map(row => row.id), ['a']);
+  assert.deepEqual(filterFeedItems(rows, 'discussions').map(row => row.id), ['b']);
+  assert.deepEqual(filterFeedItems(rows, 'updates').map(row => row.id), ['c', 'd']);
+  assert.equal(filterFeedItems(rows).length, 5);
+});
+
+// Small DOM fixture exercises browser lifecycle without a package installation.
+class Node {
+  constructor(document, tag = '') { this.ownerDocument = document; this.tagName = tag; this.childNodes = []; this.dataset = {}; this.attributes = {}; this.events = new Map(); this.hidden = false; this.textContent = ''; }
+  append(...nodes) { for (const node of nodes) { node.parentNode = this; this.childNodes.push(node); } }
+  replaceChildren(...nodes) { this.childNodes = []; this.append(...nodes); }
+  remove() { if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter(node => node !== this); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  addEventListener(name, fn) { this.events.set(name, [...(this.events.get(name) || []), fn]); }
+  removeEventListener(name, fn) { this.events.set(name, (this.events.get(name) || []).filter(listener => listener !== fn)); }
+  dispatch(name) { for (const listener of [...(this.events.get(name) || [])]) listener({ preventDefault() {} }); }
+}
+function fixture(withObserver = true) {
+  let observer;
+  const document = { baseURI: 'https://example.test/community', documentElement: { lang: 'en' }, createElement: tag => new Node(document, tag), createTextNode: value => Object.assign(new Node(document), { textContent: value }), defaultView: { navigator: {} } };
+  if (withObserver) document.defaultView.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback; observer = this; }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  };
+  const host = new Node(document, 'main');
+  return { host, document, observer: () => observer };
+}
+function find(node, className) {
+  return node.childNodes.flatMap(child => [child, ...find(child, className)]).filter(child => child.className?.split(' ').includes(className));
+}
+
+test('feed batches once, filters, replaces items, terminates and cleans up', () => {
+  const { host, observer } = fixture();
+  const rows = [item('a'), item('b', { kind: 'discussion' }), item('c'), item('d'), item('e')];
+  const feed = createCommunityFeed(host, { items: [...rows, rows[0]], pageSize: 2 });
+  assert.equal(find(host, 'cf-card').length, 2);
+  observer().callback([{ isIntersecting: true }, { isIntersecting: true }]);
+  assert.equal(find(host, 'cf-card').length, 4);
+  find(host, 'cf-load-more')[0].dispatch('click');
+  observer().callback([{ isIntersecting: true }]);
+  assert.equal(find(host, 'cf-card').length, 5);
+  assert.equal(find(host, 'cf-load-more')[0].hidden, true);
+  assert.equal(find(host, 'cf-end')[0].textContent, 'You’re all caught up.');
+  const discussionFilter = find(host, 'cf-filter').find(button => button.dataset.filter === 'discussions');
+  discussionFilter.dispatch('click');
+  assert.equal(find(host, 'cf-card').length, 1);
+  assert.equal(discussionFilter.attributes['aria-pressed'], 'true');
+  feed.setItems([]);
+  assert.equal(find(host, 'cf-card').length, 0);
+  assert.equal(find(host, 'cf-end')[0].textContent, 'No posts in this view yet.');
+  feed.destroy();
+  assert.equal(host.childNodes.length, 0);
+  assert.equal(observer().disconnected, true);
+  feed.setItems(rows);
+  observer().callback([{ isIntersecting: true }]);
+  feed.destroy();
+  assert.equal(host.childNodes.length, 0);
+});
+
+test('gallery overlays and source navigation remain accessible, and sharing uses actual clipboard', async () => {
+  const { host, document } = fixture(false);
+  let copied;
+  document.defaultView.navigator.clipboard = { async writeText(value) { copied = value; } };
+  createCommunityFeed(host, { items: [item('gallery', { kind: 'gallery', title: '<img onerror=evil>', href: '/photos', source: { name: 'External source', href: 'https://example.org/post' }, discussionHref: '/discussion', images: Array.from({ length: 8 }, (_, index) => ({ src: `/photos/${index}.jpg`, alt: `Photo ${index + 1}` })) })] });
+  assert.equal(find(host, 'cf-image').length, 5);
+  assert.equal(find(host, 'cf-gallery-more')[0].textContent, '+3');
+  assert.equal(find(host, 'cf-image-link')[4].attributes['aria-label'], 'View all 8 photos');
+  assert.equal(find(host, 'cf-source-link')[0].rel, 'noopener noreferrer');
+  assert.equal(find(host, 'cf-discussion-action')[0].href, '/discussion');
+  find(host, 'cf-share')[0].dispatch('click');
+  await Promise.resolve();
+  assert.equal(copied, 'https://example.test/photos');
+  assert.equal(find(host, 'cf-status')[0].textContent, 'Link copied to clipboard.');
+  assert.equal(find(host, 'cf-title')[0].childNodes[0].textContent, '<img onerror=evil>');
+});
+
+test('manual pagination works without IntersectionObserver and setItems removes old actions', () => {
+  const { host } = fixture(false);
+  const feed = createCommunityFeed(host, { items: [item('a', { href: '/a' }), item('b')], pageSize: 1 });
+  const oldShare = find(host, 'cf-share')[0];
+  find(host, 'cf-load-more')[0].dispatch('click');
+  assert.equal(find(host, 'cf-card').length, 2);
+  feed.setItems([item('c')]);
+  assert.equal(oldShare.events.get('click').length, 0);
+  assert.deepEqual(find(host, 'cf-card').map(card => card.dataset.feedId), ['c']);
+  feed.destroy();
+});
