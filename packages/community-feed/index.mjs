@@ -45,12 +45,14 @@ export function normalizeFeedItems(items = [], order = 'latest') {
         label: text(item.source?.label),
         href: safeFeedUrl(item.source?.href),
         icon: safeFeedUrl(item.source?.icon),
+        provider: text(item.source?.provider) || (text(item.source?.name).toLowerCase() === 'facebook' ? 'facebook' : ''),
       },
       author: { name: text(item.author?.name), avatar: safeFeedUrl(item.author?.avatar) },
       publishedAt: Number.isFinite(Date.parse(published)) ? published : '',
       title: text(item.title), body: text(item.body), href: safeFeedUrl(item.href),
       actionLabel: text(item.actionLabel), status: text(item.status), context: text(item.context),
       factNote: text(item.factNote), discussionHref: safeFeedUrl(item.discussionHref),
+      likeHref: safeFeedUrl(item.likeHref), commentHref: safeFeedUrl(item.commentHref), likeLabel: text(item.likeLabel),
       images: (Array.isArray(item.images) ? item.images : []).map(image => ({
         src: safeFeedUrl(image?.src), alt: text(image?.alt),
       })).filter(image => image.src),
@@ -120,6 +122,23 @@ export function createCommunityFeed(host, options = {}) {
     image.height = 640;
     return image;
   }
+  function vector(path, className) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', className);
+    const drawing = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    drawing.setAttribute('d', path);
+    svg.append(drawing);
+    return svg;
+  }
+  function interaction(label, href, path, className) {
+    const control = href ? link('', href, `cf-interaction ${className}`) : element('button', `cf-interaction ${className}`);
+    if (!href) control.type = 'button';
+    control.append(vector(path, 'cf-interaction-icon'), element('span', '', label));
+    return control;
+  }
   const root = element('section', 'cf-feed');
   root.setAttribute('aria-label', 'Community feed');
   const navigation = element('div', 'cf-filters');
@@ -173,6 +192,15 @@ export function createCommunityFeed(host, options = {}) {
     }
     identity.append(metadata);
     header.append(identity);
+    const facebook = item.source.provider.toLowerCase() === 'facebook';
+    if (facebook) {
+      const badge = item.source.href ? link('', item.source.href, 'cf-provider-badge cf-provider-badge--facebook') : element('span', 'cf-provider-badge cf-provider-badge--facebook');
+      badge.setAttribute('aria-label', item.source.href ? 'Open original Facebook post' : 'Facebook');
+      badge.title = item.source.href ? 'Open original Facebook post' : 'Facebook';
+      if (item.source.href) { badge.target = '_blank'; badge.rel = 'noopener noreferrer'; }
+      badge.append(vector('M13.3 24V13.1h3.1l.5-3.6h-3.6V7.2c0-1 .3-1.7 1.8-1.7H17V2.3c-.3 0-1.5-.1-2.8-.1-2.8 0-4.7 1.7-4.7 4.9v2.4H6.3v3.6h3.2V24z', 'cf-facebook-logo'));
+      header.append(badge);
+    }
     article.append(header);
     const content = element('div', 'cf-content');
     if (item.title) {
@@ -227,14 +255,45 @@ export function createCommunityFeed(host, options = {}) {
       footer.append(open);
     }
     if (item.discussionHref && item.discussionHref !== item.href) footer.append(link('Join discussion', item.discussionHref, 'cf-discussion-action'));
-    if (item.href || item.source.href) {
-      const button = element('button', 'cf-share', 'Share');
-      button.type = 'button';
-      button.setAttribute('aria-label', `Share ${item.title || 'post'}`);
-      listen(button, 'click', () => share(item), cardDisposers);
-      footer.append(button);
-    }
     if (footer.childNodes.length) article.append(footer);
+    const interactions = element('div', 'cf-interactions');
+    interactions.setAttribute('role', 'group');
+    interactions.setAttribute('aria-label', `Actions for ${item.title || 'post'}`);
+    const likeHref = facebook ? item.source.href : item.likeHref;
+    const like = interaction('Like', likeHref, 'M7 10v11H3V10h4Zm0 0 5-8c2 0 3 1 2 4l-1 4h6c1.5 0 2 1 1.7 2.5l-1.5 7c-.2 1-1 1.5-2 1.5H7', 'cf-like');
+    like.setAttribute('aria-label', item.likeLabel || 'Like');
+    if (item.likeLabel) like.title = item.likeLabel;
+    if (facebook && likeHref) { like.target = '_blank'; like.rel = 'noopener noreferrer'; }
+    if (!likeHref && options.onLike && !facebook) {
+      listen(like, 'click', async () => {
+        if (like.disabled) return;
+        like.disabled = true;
+        like.setAttribute('aria-busy', 'true');
+        try {
+          const result = await options.onLike(item);
+          if (typeof result?.liked === 'boolean') {
+            like.setAttribute('aria-pressed', String(result.liked));
+            announce(text(result.message) || (result.liked ? 'Like added.' : 'Like removed.'));
+          }
+        }
+        catch (error) { announce(text(error?.message) || 'The like could not be updated. Please try again.'); }
+        finally { like.disabled = false; like.setAttribute('aria-busy', 'false'); }
+      }, cardDisposers);
+    } else if (!likeHref) {
+      like.disabled = true;
+      like.title = 'Likes are unavailable for this item.';
+    }
+    if (facebook && likeHref) like.title = 'Like on the original Facebook post';
+    const commentHref = facebook ? item.source.href : item.commentHref || item.discussionHref || item.href;
+    const comment = interaction('Comment', commentHref, 'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z', 'cf-comment');
+    if (facebook && commentHref) { comment.target = '_blank'; comment.rel = 'noopener noreferrer'; comment.title = 'Comment on the original Facebook post'; }
+    if (!commentHref) { comment.disabled = true; comment.title = 'Comments are unavailable for this item.'; }
+    const shareButton = interaction('Share', '', 'm15 3 7 7-7 7v-4C8 13 4 16 2 21c0-9 4-14 13-14V3Z', 'cf-share');
+    shareButton.setAttribute('aria-label', `Share ${item.title || 'post'}`);
+    if (item.href || item.source.href) listen(shareButton, 'click', () => share(item), cardDisposers);
+    else { shareButton.disabled = true; shareButton.title = 'No share link is available for this item.'; }
+    interactions.append(like, comment, shareButton);
+    article.append(interactions);
     return article;
   }
   function updateEnding(filtered) {

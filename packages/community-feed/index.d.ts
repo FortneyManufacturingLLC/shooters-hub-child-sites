@@ -3,7 +3,7 @@ export type FeedFilterId = 'all' | 'photos' | 'discussions' | 'updates';
 export interface FeedItem {
   id: string;
   kind: FeedKind;
-  source: { name: string; label?: string; href?: string; icon?: string };
+  source: { name: string; label?: string; href?: string; icon?: string; provider?: string };
   author?: { name: string; avatar?: string };
   publishedAt?: string;
   title?: string;
@@ -12,6 +12,9 @@ export interface FeedItem {
   href?: string;
   actionLabel?: string;
   discussionHref?: string;
+  likeHref?: string;
+  likeLabel?: string;
+  commentHref?: string;
   metrics?: Array<{ label: string; value: string | number }>;
   changes?: Array<{ label: string; before?: string; after?: string }>;
   status?: string;
@@ -32,6 +35,8 @@ export interface FeedOptions {
   initialState?: Partial<FeedState>;
   onStateChange?: (state: FeedState) => void;
   onShare?: (item: NormalizedFeedItem, data: { title: string; url: string }) => void | Promise<void>;
+  /** Performs the host's authorized like operation. Facebook actions use the original post link. */
+  onLike?: (item: NormalizedFeedItem) => { liked: boolean; message?: string } | Promise<{ liked: boolean; message?: string }>;
   /** Called before native link navigation. Call event.preventDefault() to own navigation. */
   onOpen?: (item: NormalizedFeedItem, event: MouseEvent) => void;
 }

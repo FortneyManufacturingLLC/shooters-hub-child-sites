@@ -54,7 +54,7 @@ class Node {
 }
 function fixture(withObserver = true) {
   let observer;
-  const document = { baseURI: 'https://example.test/community', documentElement: { lang: 'en' }, createElement: tag => new Node(document, tag), createTextNode: value => Object.assign(new Node(document), { textContent: value }), defaultView: { navigator: {} } };
+  const document = { baseURI: 'https://example.test/community', documentElement: { lang: 'en' }, createElement: tag => new Node(document, tag), createElementNS: (namespace, tag) => new Node(document, tag), createTextNode: value => Object.assign(new Node(document), { textContent: value }), defaultView: { navigator: {} } };
   if (withObserver) document.defaultView.IntersectionObserver = class {
     constructor(callback) { this.callback = callback; observer = this; }
     observe() {}
@@ -184,4 +184,62 @@ test('state restores filter and expanded count, validates input, and emits indep
   const clamped = createCommunityFeed(host, { items: rows, pageSize: 2, initialState: { visibleCount: 10000 } });
   assert.equal(clamped.getState().visibleCount, rows.length);
   clamped.destroy();
+});
+
+test('Facebook brand and Like Comment actions link to original source without local writes', () => {
+  const { host } = fixture(false);
+  let likes = 0;
+  createCommunityFeed(host, { items: [item('facebook', { source: { name: 'Series', provider: 'facebook', href: 'https://www.facebook.com/posts/123' }, likeHref: '/wrong-like', commentHref: '/wrong-comment' })], onLike: () => { likes++; return { liked: true }; } });
+  const badge = find(host, 'cf-provider-badge')[0];
+  assert.equal(badge.attributes['aria-label'], 'Open original Facebook post');
+  assert.equal(badge.href, 'https://www.facebook.com/posts/123');
+  assert.equal(badge.target, '_blank');
+  for (const className of ['cf-like', 'cf-comment']) {
+    const action = find(host, className)[0];
+    assert.equal(action.tagName, 'a');
+    assert.equal(action.href, 'https://www.facebook.com/posts/123');
+    assert.equal(action.target, '_blank');
+    assert.equal(action.rel, 'noopener noreferrer');
+    action.dispatch('click');
+  }
+  assert.equal(likes, 0);
+  assert.equal(find(host, 'cf-interaction').length, 3);
+  assert.equal(normalizeFeedItems([item('fallback', { source: { name: 'Facebook' } })])[0].source.provider, 'facebook');
+});
+
+test('native Like waits for confirmed callback response, reports errors, and never overlaps', async () => {
+  const { host } = fixture(false);
+  let finish;
+  let calls = 0;
+  const feed = createCommunityFeed(host, { items: [item('native', { likeLabel: 'Like conversation', commentHref: '/conversation' })], onLike: () => { calls++; return new Promise(resolve => { finish = resolve; }); } });
+  const like = find(host, 'cf-like')[0];
+  assert.equal(like.attributes['aria-label'], 'Like conversation');
+  assert.equal(like.attributes['aria-pressed'], undefined);
+  like.dispatch('click');
+  like.dispatch('click');
+  assert.equal(like.disabled, true);
+  assert.equal(calls, 1);
+  finish({ liked: true, message: 'Conversation liked.' });
+  await Promise.resolve();
+  assert.equal(like.disabled, false);
+  assert.equal(like.attributes['aria-pressed'], 'true');
+  assert.equal(find(host, 'cf-status')[0].textContent, 'Conversation liked.');
+  assert.equal(find(host, 'cf-comment')[0].href, '/conversation');
+  feed.destroy();
+  createCommunityFeed(host, { items: [item('failure')], onLike: async () => { throw new Error('Outcome unknown. Refresh the conversation before trying again.'); } });
+  const failedLike = find(host, 'cf-like')[0];
+  failedLike.dispatch('click');
+  await Promise.resolve();
+  assert.equal(failedLike.attributes['aria-pressed'], undefined);
+  assert.equal(failedLike.disabled, false);
+  assert.equal(find(host, 'cf-status')[0].textContent, 'Outcome unknown. Refresh the conversation before trying again.');
+});
+
+test('unavailable native actions are disabled and interaction hrefs are validated', () => {
+  const { host } = fixture(false);
+  createCommunityFeed(host, { items: [item('unavailable', { likeHref: 'javascript:evil', commentHref: 'data:text/html,evil' })] });
+  assert.equal(find(host, 'cf-like')[0].disabled, true);
+  assert.equal(find(host, 'cf-comment')[0].disabled, true);
+  assert.equal(find(host, 'cf-share')[0].disabled, true);
+  assert.equal(find(host, 'cf-interactions').length, 1);
 });
