@@ -123,3 +123,22 @@ test('manual pagination works without IntersectionObserver and setItems removes 
   assert.deepEqual(find(host, 'cf-card').map(card => card.dataset.feedId), ['c']);
   feed.destroy();
 });
+
+test('repeated item replacement releases every previous card listener', () => {
+  const { host } = fixture(false);
+  let opened = 0;
+  const feed = createCommunityFeed(host, { items: [item('initial', { href: '/initial' })], onOpen: () => { opened++; } });
+  const detachedActions = [];
+  for (let index = 0; index < 30; index++) {
+    detachedActions.push(...find(host, 'cf-primary-action'), ...find(host, 'cf-share'));
+    feed.setItems([item(`next-${index}`, { href: `/next-${index}` })]);
+  }
+  for (const action of detachedActions) {
+    assert.equal(action.events.get('click').length, 0);
+    action.dispatch('click');
+  }
+  find(host, 'cf-primary-action')[0].dispatch('click');
+  assert.equal(opened, 1);
+  assert.equal(find(host, 'cf-card').length, 1);
+  feed.destroy();
+});

@@ -74,8 +74,6 @@ const defaultFilters = [
   { id: 'all', label: 'All' }, { id: 'photos', label: 'Photos' },
   { id: 'discussions', label: 'Discussions' }, { id: 'updates', label: 'Updates' },
 ];
-const kindLabels = { gallery: 'Photos', update: 'Update', result: 'Results', rules: 'Rules & resources', event: 'Upcoming event', discussion: 'Discussion', sponsor: 'Sponsor' };
-
 /** Mount an owned feed subtree. No persistent writes are performed by this kit. */
 export function createCommunityFeed(host, options = {}) {
   if (!host?.ownerDocument) throw new TypeError('A feed host element is required');
@@ -171,7 +169,6 @@ export function createCommunityFeed(host, options = {}) {
     header.append(identity);
     article.append(header);
     const content = element('div', 'cf-content');
-    if (['result', 'rules', 'event', 'sponsor'].includes(item.kind)) content.append(element('p', 'cf-kind', kindLabels[item.kind]));
     if (item.title) {
       const title = element('h3', 'cf-title');
       title.append(item.href ? link(item.title, item.href) : document.createTextNode(item.title));
