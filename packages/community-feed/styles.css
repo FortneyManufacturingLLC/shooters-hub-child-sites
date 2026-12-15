@@ -28,6 +28,7 @@
 .cf-provider-badge { display: grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; margin-left: auto; align-self: flex-start; border-radius: 50%; overflow: hidden; }
 .cf-provider-badge--facebook { background: #1877f2; }
 .cf-facebook-logo { display: block; width: 26px; height: 26px; fill: white; }
+.cf-facebook-logo, .cf-facebook-logo path { stroke: none; }
 .cf-author { display: block; font-size: 15px; }
 .cf-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; margin-top: 3px; color: var(--cf-muted); font-size: 12px; }
 .cf-source-link { text-underline-offset: 3px; text-decoration-color: #a9b2a6; }
