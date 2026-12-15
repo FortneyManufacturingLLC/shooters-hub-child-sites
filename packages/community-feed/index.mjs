@@ -47,6 +47,7 @@ export function normalizeFeedItems(items = [], order = 'latest') {
         href: safeFeedUrl(item.source?.href),
         icon: safeFeedUrl(item.source?.icon),
         provider: text(item.source?.provider) || (text(item.source?.name).toLowerCase() === 'facebook' ? 'facebook' : ''),
+        info: text(item.source?.info),
       },
       author: { name: text(item.author?.name), avatar: safeFeedUrl(item.author?.avatar) },
       publishedAt: Number.isFinite(Date.parse(published)) ? published : '',
@@ -88,8 +89,11 @@ export function createCommunityFeed(host, options = {}) {
   if (!host?.ownerDocument) throw new TypeError('A feed host element is required');
   const document = host.ownerDocument;
   const window = document.defaultView;
-  const order = options.order === 'provided' ? 'provided' : 'latest';
-  let items = normalizeFeedItems(options.items, order);
+  const social = options.navigation === 'social';
+  let order = options.order === 'provided' || (social && options.order === undefined) ? 'provided' : 'latest';
+  if (social && ['provided', 'latest'].includes(options.initialState?.order)) order = options.initialState.order;
+  let source = social && ['all', 'facebook', 'native'].includes(options.initialState?.source) ? options.initialState.source : 'all';
+  let items = normalizeFeedItems(options.items, 'provided');
   let selected = 'all';
   let visibleCount = 0;
   let loading = false;
@@ -156,6 +160,39 @@ export function createCommunityFeed(host, options = {}) {
     if (!href) control.type = 'button';
     control.append(vector(path, 'cf-interaction-icon'), element('span', '', label));
     return control;
+  }
+  function postInfo(item, metadata, identity) {
+    const notes = [...new Set([item.factNote, item.source.info].filter(Boolean))];
+    if (!notes.length) {
+      if (item.source.label) metadata.append(element('span', '', item.source.label));
+      return;
+    }
+    const label = element('span', 'cf-source-label');
+    if (item.source.label) label.append(element('span', '', item.source.label));
+    const toggle = element('button', 'cf-info-toggle');
+    toggle.type = 'button';
+    toggle.append(element('span', 'cf-info-symbol', 'i'));
+    toggle.setAttribute('aria-label', 'About this post');
+    toggle.setAttribute('aria-expanded', 'false');
+    const panel = element('div', 'cf-info-panel');
+    panel.id = `cf-post-info-${++commentRegionSequence}`;
+    panel.hidden = true;
+    toggle.setAttribute('aria-controls', panel.id);
+    for (const note of notes) panel.append(element('p', '', note));
+    label.append(toggle);
+    metadata.append(label);
+    function close() { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); }
+    listen(toggle, 'click', () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    }, cardDisposers);
+    listen(identity, 'keydown', event => {
+      if (event.key === 'Escape' && !panel.hidden) { close(); toggle.focus(); event.preventDefault(); }
+    }, cardDisposers);
+    listen(document, 'pointerdown', event => {
+      if (!panel.hidden && !identity.contains(event.target)) close();
+    }, cardDisposers);
+    return panel;
   }
   function normalizeComments(comments, includeReplies = true) {
     const seen = new Set();
@@ -307,7 +344,7 @@ export function createCommunityFeed(host, options = {}) {
     }, cardDisposers);
     return region;
   }
-  const root = element('section', 'cf-feed');
+  const root = element('section', social ? 'cf-feed cf-feed--social' : 'cf-feed');
   root.setAttribute('aria-label', 'Community feed');
   const navigation = element('div', 'cf-filters');
   navigation.setAttribute('role', 'group');
@@ -321,7 +358,9 @@ export function createCommunityFeed(host, options = {}) {
   const loadMore = element('button', 'cf-load-more', 'Load more');
   loadMore.type = 'button';
   const ending = element('p', 'cf-end');
-  root.append(navigation, list, status, sentinel, loadMore, ending);
+  const controls = social ? element('div', 'cf-navigation') : navigation;
+  if (social) controls.append(navigation);
+  root.append(controls, list, status, sentinel, loadMore, ending);
   host.append(root);
 
   function announce(message) { if (!destroyed) status.textContent = message; }
@@ -352,13 +391,14 @@ export function createCommunityFeed(host, options = {}) {
     identity.append(element('strong', 'cf-author', item.author.name || item.source.name));
     const metadata = element('div', 'cf-meta');
     metadata.append(item.source.href ? link(item.source.name, item.source.href, 'cf-source-link') : element('span', '', item.source.name));
-    if (item.source.label) metadata.append(element('span', '', item.source.label));
+    const infoPanel = postInfo(item, metadata, identity);
     if (item.publishedAt) {
       const time = element('time', '', new Intl.DateTimeFormat(document.documentElement.lang || 'en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(item.publishedAt)));
       time.dateTime = item.publishedAt;
       metadata.append(time);
     }
     identity.append(metadata);
+    if (infoPanel) identity.append(infoPanel);
     header.append(identity);
     const facebook = item.source.provider.toLowerCase() === 'facebook';
     if (facebook) {
@@ -415,7 +455,6 @@ export function createCommunityFeed(host, options = {}) {
       }
       article.append(metrics);
     }
-    if (item.factNote) article.append(element('p', 'cf-fact-note', item.factNote));
     const footer = element('footer', 'cf-actions');
     if (item.href) {
       const open = link(item.actionLabel || (item.kind === 'discussion' ? 'Join discussion' : 'Read more'), item.href, 'cf-primary-action');
@@ -483,10 +522,14 @@ export function createCommunityFeed(host, options = {}) {
     ending.hidden = !finished;
     ending.textContent = filtered.length ? 'You’re all caught up.' : 'No posts in this view yet.';
   }
-  function getState() { return { filter: selected, visibleCount }; }
+  function getState() { return social ? { filter: selected, visibleCount, order, source } : { filter: selected, visibleCount }; }
+  function filteredItems() {
+    const scoped = items.filter(item => source === 'all' || (item.source.provider.toLowerCase() === 'facebook' ? source === 'facebook' : source === 'native'));
+    return filterFeedItems(order === 'latest' ? sortFeedItems(scoped) : scoped, selected);
+  }
   function appendBatch(count = pageSize) {
     if (destroyed || loading) return;
-    const filtered = filterFeedItems(items, selected);
+    const filtered = filteredItems();
     if (visibleCount >= filtered.length) return;
     loading = true;
     list.setAttribute('aria-busy', 'true');
@@ -503,7 +546,7 @@ export function createCommunityFeed(host, options = {}) {
     for (const dispose of cardDisposers.splice(0)) dispose();
     list.replaceChildren();
     visibleCount = 0;
-    const filtered = filterFeedItems(items, selected);
+    const filtered = filteredItems();
     updateEnding(filtered);
     const count = Number.isFinite(requestedCount) ? Math.max(pageSize, Math.floor(requestedCount)) : pageSize;
     appendBatch(count);
@@ -512,26 +555,50 @@ export function createCommunityFeed(host, options = {}) {
       options.onStateChange?.(getState());
     }
   }
-  const configured = Array.isArray(options.filters) && options.filters.length ? options.filters : defaultFilters;
+  const socialFilters = [
+    { id: 'highlights', label: 'Highlights', filter: 'all', order: 'provided' },
+    { id: 'latest', label: 'Latest', filter: 'all', order: 'latest' },
+    { id: 'photos', label: 'Photos', filter: 'photos' },
+    { id: 'discussions', label: 'Discussions', filter: 'discussions' },
+  ];
+  const configured = social ? socialFilters : Array.isArray(options.filters) && options.filters.length ? options.filters : defaultFilters;
   const buttons = [];
   const used = new Set();
   for (const filter of configured) {
-    if (!defaultFilters.some(candidate => candidate.id === filter.id) || used.has(filter.id)) continue;
+    if ((!social && !defaultFilters.some(candidate => candidate.id === filter.id)) || used.has(filter.id)) continue;
     used.add(filter.id);
     const button = element('button', 'cf-filter', text(filter.label) || filter.id);
     button.type = 'button';
     button.dataset.filter = filter.id;
+    button.dataset.feedFilter = social ? filter.filter : filter.id;
+    if (filter.order) button.dataset.order = filter.order;
     buttons.push(button);
     navigation.append(button);
     listen(button, 'click', () => {
-      selected = filter.id;
+      selected = social ? filter.filter : filter.id;
+      if (social && filter.order) order = filter.order;
       for (const candidate of buttons) candidate.setAttribute('aria-pressed', String(candidate === button));
       reset();
     });
   }
-  selected = buttons[0]?.dataset.filter || 'all';
-  if (buttons.some(button => button.dataset.filter === options.initialState?.filter)) selected = options.initialState.filter;
-  for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.filter === selected));
+  selected = buttons[0]?.dataset.feedFilter || 'all';
+  if (buttons.some(button => button.dataset.feedFilter === options.initialState?.filter)) selected = options.initialState.filter;
+  for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.feedFilter === selected && (!social || !button.dataset.order || button.dataset.order === order)));
+  if (social) {
+    const sourceSelect = element('select', 'cf-source-select');
+    sourceSelect.setAttribute('aria-label', 'Feed source');
+    for (const [value, label] of [['all', 'All sources'], ['facebook', 'Facebook'], ['native', 'Shooters Hub']]) {
+      const option = element('option', '', label);
+      option.value = value;
+      sourceSelect.append(option);
+    }
+    sourceSelect.value = source;
+    listen(sourceSelect, 'change', () => {
+      source = ['all', 'facebook', 'native'].includes(sourceSelect.value) ? sourceSelect.value : 'all';
+      reset();
+    });
+    controls.append(sourceSelect);
+  }
   listen(loadMore, 'click', () => appendBatch());
   reset(options.initialState?.visibleCount);
   const observer = window.IntersectionObserver ? new window.IntersectionObserver(entries => {
@@ -540,7 +607,7 @@ export function createCommunityFeed(host, options = {}) {
   observer?.observe(sentinel);
   return {
     getState,
-    setItems(nextItems) { if (!destroyed) { items = normalizeFeedItems(nextItems, order); reset(visibleCount); } },
+    setItems(nextItems) { if (!destroyed) { items = normalizeFeedItems(nextItems, 'provided'); reset(visibleCount); } },
     destroy() {
       if (destroyed) return;
       destroyed = true;

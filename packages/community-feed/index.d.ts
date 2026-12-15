@@ -3,7 +3,7 @@ export type FeedFilterId = 'all' | 'photos' | 'discussions' | 'updates';
 export interface FeedItem {
   id: string;
   kind: FeedKind;
-  source: { name: string; label?: string; href?: string; icon?: string; provider?: string };
+  source: { name: string; label?: string; href?: string; icon?: string; provider?: string; info?: string };
   author?: { name: string; avatar?: string };
   publishedAt?: string;
   title?: string;
@@ -35,6 +35,7 @@ export interface FeedOptions {
   filters?: Array<{ id: FeedFilterId; label: string }>;
   pageSize?: number;
   order?: 'latest' | 'provided';
+  navigation?: 'social';
   initialState?: Partial<FeedState>;
   onStateChange?: (state: FeedState) => void;
   onShare?: (item: NormalizedFeedItem, data: { title: string; url: string }) => void | Promise<void>;
@@ -52,7 +53,13 @@ export interface FacebookComment {
   href?: string;
   replies?: FacebookComment[];
 }
-export interface FeedState { filter: FeedFilterId; visibleCount: number }
+export interface FeedState {
+  filter: FeedFilterId;
+  visibleCount: number;
+  /** Included in social navigation snapshots. */
+  order?: 'latest' | 'provided';
+  source?: 'all' | 'facebook' | 'native';
+}
 export function safeFeedUrl(value: unknown): string;
 export function normalizeFeedItems(items?: FeedItem[], order?: 'latest' | 'provided'): NormalizedFeedItem[];
 export function sortFeedItems<T extends Pick<FeedItem, 'id' | 'publishedAt'>>(items: T[]): T[];

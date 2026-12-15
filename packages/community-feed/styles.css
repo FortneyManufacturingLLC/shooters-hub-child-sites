@@ -16,6 +16,11 @@
 .cf-feed a:focus-visible, .cf-feed button:focus-visible { outline: 3px solid var(--cf-accent); outline-offset: 4px; }
 .cf-feed button { font: inherit; cursor: pointer; }
 .cf-filters { display: flex; gap: 6px; overflow-x: auto; padding: 3px 2px 15px; margin-bottom: 3px; }
+.cf-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+.cf-navigation .cf-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: 1 1 360px; gap: 2px; min-width: 0; overflow: visible; margin: 0; padding-bottom: 0; }
+.cf-navigation .cf-filter { min-height: 44px; padding: 10px 13px; font-size: 13px; }
+.cf-source-select { flex: 0 0 auto; width: 145px; max-width: 100%; min-height: 44px; margin-left: auto; padding: 9px 28px 9px 12px; border: 1px solid var(--cf-line); border-radius: 7px; background: var(--cf-paper); color: var(--cf-ink); font: inherit; font-size: 13px; cursor: pointer; }
+.cf-source-select:focus-visible { outline: 3px solid var(--cf-accent); outline-offset: 3px; }
 .cf-filter { flex: 0 0 auto; border: 0; border-bottom: 3px solid transparent; border-radius: 7px 7px 0 0; padding: 11px 18px; color: var(--cf-ink); background: transparent; font-weight: 700; }
 .cf-filter:hover { background: #f3eddf; }
 .cf-filter[aria-pressed="true"] { border-bottom-color: var(--cf-accent); background: #fff0da; }
@@ -32,6 +37,12 @@
 .cf-author { display: block; font-size: 15px; }
 .cf-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; margin-top: 3px; color: var(--cf-muted); font-size: 12px; }
 .cf-source-link { text-underline-offset: 3px; text-decoration-color: #a9b2a6; }
+.cf-source-label { display: inline-flex; align-items: center; gap: 0; max-width: 100%; }
+.cf-info-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px; width: 44px; min-height: 44px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--cf-muted); }
+.cf-info-symbol { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font: 700 11px/1 Georgia, serif; }
+.cf-info-panel { max-width: 100%; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--cf-line); border-radius: 7px; background: #f4f1e9; color: #586151; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.cf-info-panel p { margin: 0; }
+.cf-info-panel p + p { margin-top: 8px; }
 .cf-content { padding: 17px 20px 0; }
 .cf-title { margin: 0 0 9px; font-family: var(--community-heading-font, inherit); font-size: clamp(21px, 3vw, 28px); line-height: 1.18; letter-spacing: -.025em; text-wrap: balance; }
 .cf-title a { text-decoration: none; }
@@ -58,7 +69,6 @@
 .cf-changes dd { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .cf-before { color: #857e72; }
 .cf-after { color: var(--cf-ink); font-weight: 650; }
-.cf-fact-note { margin: 0 20px 15px; color: var(--cf-muted); font-size: 12px; line-height: 1.5; }
 .cf-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0 20px; padding: 13px 0 16px; border-top: 1px solid var(--cf-line); }
 .cf-primary-action { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 9px 15px; border-radius: 6px; background: var(--cf-accent); color: #201b10 !important; font-size: 13px; line-height: 1.2; font-weight: 800; text-decoration: none; }
 .cf-primary-action:hover { filter: brightness(.95); }
@@ -96,6 +106,10 @@
 .cf-load-more:hover { border-color: var(--cf-ink); }
 .cf-end { margin: 17px 0 28px; color: var(--cf-muted); font-size: 13px; text-align: center; }
 @media (max-width: 480px) {
+  .cf-navigation { flex-wrap: wrap; gap: 8px; }
+  .cf-navigation .cf-filters { flex-basis: 100%; }
+  .cf-navigation .cf-filter { padding: 10px 2px; font-size: 12px; }
+  .cf-source-select { margin-left: auto; }
   .cf-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; overflow: visible; }
   .cf-list { gap: 13px; }
   .cf-filter { min-width: 0; min-height: 44px; padding: 10px 3px; font-size: 12px; }
@@ -110,7 +124,6 @@
   .cf-interactions { margin: 0 14px; }
   .cf-comments { margin-left: 14px; margin-right: 14px; }
   .cf-interaction { gap: 6px; font-size: 12px; }
-  .cf-fact-note { margin-left: 14px; margin-right: 14px; }
   .cf-changes { grid-template-columns: minmax(75px, .8fr) minmax(0, 1.2fr); }
 }
 @media (prefers-reduced-motion: reduce) { .cf-image { transition: none; } }

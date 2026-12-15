@@ -50,11 +50,14 @@ class Node {
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(name, fn) { this.events.set(name, [...(this.events.get(name) || []), fn]); }
   removeEventListener(name, fn) { this.events.set(name, (this.events.get(name) || []).filter(listener => listener !== fn)); }
-  dispatch(name) { for (const listener of [...(this.events.get(name) || [])]) listener({ preventDefault() {} }); }
+  dispatch(name, event = {}) { for (const listener of [...(this.events.get(name) || [])]) listener({ preventDefault() {}, ...event }); }
+  contains(node) { return this === node || this.childNodes.some(child => child.contains(node)); }
+  focus() { this.ownerDocument.activeElement = this; }
 }
 function fixture(withObserver = true) {
   let observer;
-  const document = { baseURI: 'https://example.test/community', documentElement: { lang: 'en' }, createElement: tag => new Node(document, tag), createElementNS: (namespace, tag) => new Node(document, tag), createTextNode: value => Object.assign(new Node(document), { textContent: value }), defaultView: { navigator: {} } };
+  const document = new Node(null, 'document');
+  Object.assign(document, { baseURI: 'https://example.test/community', documentElement: { lang: 'en' }, createElement: tag => new Node(document, tag), createElementNS: (namespace, tag) => new Node(document, tag), createTextNode: value => Object.assign(new Node(document), { textContent: value }), defaultView: { navigator: {} } });
   if (withObserver) document.defaultView.IntersectionObserver = class {
     constructor(callback) { this.callback = callback; observer = this; }
     observe() {}
@@ -454,4 +457,96 @@ test('Facebook comment cache expires after sixty seconds and refresh errors neve
     Date.now = originalNow;
     feed?.destroy();
   }
+});
+
+test('post metadata disclosure retains safe exact notes and supports click, Escape and outside dismissal', () => {
+  const { host, document } = fixture(false);
+  const note = 'Preview generated from a public source. <script>unsafe()</script>';
+  const info = 'Facebook authorization is pending.';
+  const feed = createCommunityFeed(host, { items: [item('info', { source: { name: 'Source', label: 'Curated public post', info }, factNote: note })] });
+  const toggle = find(host, 'cf-info-toggle')[0];
+  const panel = find(host, 'cf-info-panel')[0];
+  const identity = find(host, 'cf-identity')[0];
+  assert.equal(find(host, 'cf-fact-note').length, 0);
+  assert.equal(find(host, 'cf-source-label')[0].childNodes[0].textContent, 'Curated public post');
+  assert.equal(toggle.attributes['aria-label'], 'About this post');
+  assert.equal(toggle.attributes['aria-controls'], panel.id);
+  assert.equal(panel.hidden, true);
+  assert.deepEqual(panel.childNodes.map(node => node.textContent), [note, info]);
+  toggle.dispatch('click');
+  assert.equal(panel.hidden, false);
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  identity.dispatch('keydown', { key: 'Escape' });
+  assert.equal(panel.hidden, true);
+  assert.equal(document.activeElement, toggle);
+  toggle.dispatch('click');
+  document.dispatch('pointerdown', { target: toggle });
+  assert.equal(panel.hidden, false);
+  document.dispatch('pointerdown', { target: host });
+  assert.equal(panel.hidden, true);
+  feed.setItems([item('updated')]);
+  assert.equal(toggle.events.get('click').length, 0);
+  assert.equal(identity.events.get('keydown').length, 0);
+  assert.equal(document.events.get('pointerdown').length, 0);
+  feed.destroy();
+});
+
+test('social tabs control truthful order and source filtering with finite empty state', () => {
+  const { host } = fixture(false);
+  const updates = [];
+  const rows = [
+    item('curated', { publishedAt: '2026-01-01', source: { name: 'Facebook' }, images: [{ src: '/one.jpg' }] }),
+    item('newest', { publishedAt: '2026-12-01', source: { name: 'Shooters Hub', provider: 'shooters-hub' } }),
+    item('discussion', { kind: 'discussion', publishedAt: '2026-11-01' }),
+  ];
+  const feed = createCommunityFeed(host, { items: [...rows, rows[0]], navigation: 'social', onStateChange: state => updates.push(state) });
+  const ids = () => find(host, 'cf-card').map(card => card.dataset.feedId);
+  const choose = tab => find(host, 'cf-filter').find(button => button.dataset.filter === tab).dispatch('click');
+  assert.deepEqual(ids(), ['curated', 'newest', 'discussion']);
+  assert.deepEqual(feed.getState(), { filter: 'all', visibleCount: 3, order: 'provided', source: 'all' });
+  assert.deepEqual(find(host, 'cf-filter').map(button => button.textContent), ['Highlights', 'Latest', 'Photos', 'Discussions']);
+  const select = find(host, 'cf-source-select')[0];
+  assert.equal(select.attributes['aria-label'], 'Feed source');
+  assert.deepEqual(select.childNodes.map(option => option.textContent), ['All sources', 'Facebook', 'Shooters Hub']);
+  choose('latest');
+  assert.deepEqual(ids(), ['newest', 'discussion', 'curated']);
+  assert.equal(feed.getState().order, 'latest');
+  choose('highlights');
+  assert.deepEqual(ids(), ['curated', 'newest', 'discussion']);
+  choose('photos');
+  assert.deepEqual(ids(), ['curated']);
+  select.value = 'native';
+  select.dispatch('change');
+  assert.deepEqual(ids(), []);
+  assert.equal(find(host, 'cf-end')[0].textContent, 'No posts in this view yet.');
+  choose('discussions');
+  assert.deepEqual(ids(), ['discussion']);
+  select.value = 'facebook';
+  select.dispatch('change');
+  assert.deepEqual(ids(), []);
+  choose('highlights');
+  assert.deepEqual(ids(), ['curated']);
+  assert.deepEqual(updates.at(-1), { filter: 'all', visibleCount: 1, order: 'provided', source: 'facebook' });
+  assert.equal(find(host, 'cf-feed').length, 1);
+  feed.destroy();
+  assert.equal(select.events.get('change').length, 0);
+});
+
+test('social state restores source, order and expanded count while default snapshots stay compatible', () => {
+  const { host } = fixture(false);
+  const rows = Array.from({ length: 5 }, (_, index) => item(String(index), { publishedAt: `2026-12-0${index + 1}`, source: { name: 'Facebook' } }));
+  const feed = createCommunityFeed(host, { items: rows, pageSize: 1, navigation: 'social', initialState: { filter: 'all', visibleCount: 3, source: 'facebook', order: 'latest' } });
+  assert.deepEqual(find(host, 'cf-card').map(card => card.dataset.feedId), ['4', '3', '2']);
+  assert.equal(find(host, 'cf-filter').find(button => button.dataset.filter === 'latest').attributes['aria-pressed'], 'true');
+  assert.equal(find(host, 'cf-source-select')[0].value, 'facebook');
+  feed.setItems(rows);
+  assert.equal(feed.getState().visibleCount, 3);
+  const saved = feed.getState();
+  feed.destroy();
+  const restored = createCommunityFeed(host, { items: rows, navigation: 'social', pageSize: 1, initialState: saved });
+  assert.deepEqual(restored.getState(), saved);
+  restored.destroy();
+  const standard = createCommunityFeed(host, { items: rows, pageSize: 1, initialState: saved });
+  assert.deepEqual(standard.getState(), { filter: 'all', visibleCount: 3 });
+  standard.destroy();
 });
