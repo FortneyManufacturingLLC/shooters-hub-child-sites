@@ -83,6 +83,7 @@
 .cf-comment-entry--reply { background: #fff8ec; padding: 9px 11px; }
 .cf-replies-toggle, .cf-replies-more, .cf-comments-more, .cf-comments-retry { display: inline-flex; justify-content: flex-start; align-items: center; min-height: 44px; padding: 9px 0; border: 0; background: transparent; color: var(--cf-ink); font: inherit; font-size: 12px; font-weight: 700; text-align: left; }
 .cf-comment-permalink, .cf-comments-original { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 0; font-size: 12px; text-underline-offset: 3px; }
+.cf-comment-permalink { margin-inline-end: 12px; }
 .cf-comments-original { margin-top: 4px; }
 .cf-card--result { border-top: 4px solid var(--cf-ink); background: linear-gradient(140deg, #f0f3e7 0, var(--cf-paper) 70%); }
 .cf-card--result .cf-title { font-size: clamp(25px, 4vw, 34px); }
