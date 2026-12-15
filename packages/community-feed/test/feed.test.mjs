@@ -243,3 +243,46 @@ test('unavailable native actions are disabled and interaction hrefs are validate
   assert.equal(find(host, 'cf-share')[0].disabled, true);
   assert.equal(find(host, 'cf-interactions').length, 1);
 });
+
+test('shared reaction keys synchronize pending and confirmed state across cards and rerenders', async () => {
+  const { host } = fixture(false);
+  let complete;
+  let requests = 0;
+  const completions = [];
+  const rows = [item('result', { reactionKey: 'conversation:series' }), item('rules', { reactionKey: 'conversation:series' }), item('post', { reactionKey: 'post:specific' })];
+  const feed = createCommunityFeed(host, { items: rows, onLike: () => { requests++; return new Promise(resolve => { completions.push(resolve); }); } });
+  let buttons = find(host, 'cf-like');
+  buttons[0].dispatch('click');
+  buttons[2].dispatch('click');
+  // Date ties sort by ID, so post is independent and result/rules share a key.
+  assert.equal(requests, 2);
+  completions[0]({ liked: true });
+  completions[1]({ liked: false });
+  await Promise.resolve();
+  assert.equal(buttons[0].attributes['aria-pressed'], 'true');
+  assert.equal(buttons[1].attributes['aria-pressed'], 'false');
+  assert.equal(buttons[2].attributes['aria-pressed'], 'false');
+  feed.destroy();
+
+  requests = 0;
+  const shared = createCommunityFeed(host, { items: rows.slice(0, 2), onLike: () => { requests++; return new Promise(resolve => { complete = resolve; }); } });
+  buttons = find(host, 'cf-like');
+  assert.equal(buttons[0].attributes['aria-pressed'], undefined);
+  buttons[0].dispatch('click');
+  assert.equal(buttons[0].disabled, true);
+  assert.equal(buttons[1].disabled, true);
+  buttons[1].dispatch('click');
+  assert.equal(requests, 1);
+  shared.setItems([...rows.slice(0, 2)].reverse());
+  assert.ok(find(host, 'cf-like').every(button => button.disabled));
+  complete({ liked: true });
+  await Promise.resolve();
+  assert.ok(find(host, 'cf-like').every(button => !button.disabled && button.attributes['aria-pressed'] === 'true'));
+  shared.setItems(rows.slice(0, 2));
+  assert.ok(find(host, 'cf-like').every(button => button.attributes['aria-pressed'] === 'true'));
+  find(host, 'cf-like')[1].dispatch('click');
+  complete({ liked: false });
+  await Promise.resolve();
+  assert.ok(find(host, 'cf-like').every(button => button.attributes['aria-pressed'] === 'false'));
+  shared.destroy();
+});

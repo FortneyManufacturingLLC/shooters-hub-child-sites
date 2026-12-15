@@ -52,7 +52,7 @@ export function normalizeFeedItems(items = [], order = 'latest') {
       title: text(item.title), body: text(item.body), href: safeFeedUrl(item.href),
       actionLabel: text(item.actionLabel), status: text(item.status), context: text(item.context),
       factNote: text(item.factNote), discussionHref: safeFeedUrl(item.discussionHref),
-      likeHref: safeFeedUrl(item.likeHref), commentHref: safeFeedUrl(item.commentHref), likeLabel: text(item.likeLabel),
+      likeHref: safeFeedUrl(item.likeHref), commentHref: safeFeedUrl(item.commentHref), likeLabel: text(item.likeLabel), reactionKey: text(item.reactionKey),
       images: (Array.isArray(item.images) ? item.images : []).map(image => ({
         src: safeFeedUrl(image?.src), alt: text(image?.alt),
       })).filter(image => image.src),
@@ -92,6 +92,17 @@ export function createCommunityFeed(host, options = {}) {
   const pageSize = Number.isFinite(options.pageSize) ? Math.max(1, Math.floor(options.pageSize)) : 5;
   const disposers = [];
   const cardDisposers = [];
+  const confirmedReactions = new Map();
+  const pendingReactions = new Set();
+  const mountedLikes = new Map();
+
+  function syncReaction(key) {
+    for (const button of mountedLikes.get(key) || []) {
+      button.disabled = pendingReactions.has(key);
+      button.setAttribute('aria-busy', String(pendingReactions.has(key)));
+      if (confirmedReactions.has(key)) button.setAttribute('aria-pressed', String(confirmedReactions.get(key)));
+    }
+  }
 
   function element(tag, className, content) {
     const node = document.createElement(tag);
@@ -265,19 +276,29 @@ export function createCommunityFeed(host, options = {}) {
     if (item.likeLabel) like.title = item.likeLabel;
     if (facebook && likeHref) { like.target = '_blank'; like.rel = 'noopener noreferrer'; }
     if (!likeHref && options.onLike && !facebook) {
+      const reactionKey = item.reactionKey ? `key:${item.reactionKey}` : `item:${item.id}`;
+      if (!mountedLikes.has(reactionKey)) mountedLikes.set(reactionKey, new Set());
+      const mounted = mountedLikes.get(reactionKey);
+      mounted.add(like);
+      cardDisposers.push(() => {
+        mounted.delete(like);
+        if (!mounted.size) mountedLikes.delete(reactionKey);
+      });
+      syncReaction(reactionKey);
       listen(like, 'click', async () => {
-        if (like.disabled) return;
-        like.disabled = true;
-        like.setAttribute('aria-busy', 'true');
+        if (destroyed || pendingReactions.has(reactionKey)) return;
+        pendingReactions.add(reactionKey);
+        syncReaction(reactionKey);
         try {
           const result = await options.onLike(item);
-          if (typeof result?.liked === 'boolean') {
-            like.setAttribute('aria-pressed', String(result.liked));
+          if (!destroyed && typeof result?.liked === 'boolean') {
+            confirmedReactions.set(reactionKey, result.liked);
+            syncReaction(reactionKey);
             announce(text(result.message) || (result.liked ? 'Like added.' : 'Like removed.'));
           }
         }
         catch (error) { announce(text(error?.message) || 'The like could not be updated. Please try again.'); }
-        finally { like.disabled = false; like.setAttribute('aria-busy', 'false'); }
+        finally { pendingReactions.delete(reactionKey); syncReaction(reactionKey); }
       }, cardDisposers);
     } else if (!likeHref) {
       like.disabled = true;
@@ -364,7 +385,9 @@ export function createCommunityFeed(host, options = {}) {
       if (destroyed) return;
       destroyed = true;
       observer?.disconnect();
-      for (const dispose of [...disposers, ...cardDisposers]) dispose();
+      for (const dispose of [...disposers.splice(0), ...cardDisposers.splice(0)]) dispose();
+      confirmedReactions.clear();
+      pendingReactions.clear();
       root.remove();
     },
   };

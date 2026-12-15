@@ -14,6 +14,8 @@ export interface FeedItem {
   discussionHref?: string;
   likeHref?: string;
   likeLabel?: string;
+  /** Shared identity for cards that react to the same canonical conversation or post. */
+  reactionKey?: string;
   commentHref?: string;
   metrics?: Array<{ label: string; value: string | number }>;
   changes?: Array<{ label: string; before?: string; after?: string }>;
