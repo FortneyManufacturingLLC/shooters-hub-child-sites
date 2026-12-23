@@ -80,3 +80,9 @@ Build with your pinned parent/child `--theme` directories, then open `/admin`. C
 
 ### Authenticated publishing
 The framework now includes a server-side revision-safe draft/publish service and matching hosted admin controls. Configure the existing host authentication/authorization and a durable atomic store; the default standalone CLI remains a public draft editor and cannot publish. Jackalope's validation host integrates its existing Hub login and management checks, private presentation storage and canonical shared-series layout command. Platform publishes the same controls/service for other products; consumer rollout is separate from package availability. See [service and host contracts](docs/admin.md#authenticated-draft-and-publish-service).
+
+## Licensing
+
+Code is MIT-licensed; see [`LICENSE`](LICENSE). Brand and deployment artwork is not covered by that license; see [`ASSETS.md`](ASSETS.md).
+
+These licensing choices are guided by Fortney Manufacturing LLC's [Open Source, Community Stewardship & Intellectual Property Policy](https://github.com/FortneyManufacturingLLC/governance#readme), which explains how we choose licenses, handle contributions, and offer alternative commercial licensing.
